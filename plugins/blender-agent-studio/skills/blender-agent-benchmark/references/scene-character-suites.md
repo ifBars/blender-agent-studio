@@ -60,6 +60,7 @@ incomplete frame sets exclude the pair from judging rather than allowing a
 native-only result to imply export quality.
 
 Renderer settings version 4 includes evaluated collection-instance bounds.
+Version 5 frames motion sheets on the meshes that move across all samples.
 The cartoon outfit rubric accepts an integrated body/outfit mesh; only the
 explicit `CartoonBody` object name is required. Clothing and accessory presence
 and continuity remain visual requirements. These changes alter task/evaluator
