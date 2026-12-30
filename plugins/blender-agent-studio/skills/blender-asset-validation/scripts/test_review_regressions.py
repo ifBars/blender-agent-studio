@@ -12,8 +12,10 @@ except ModuleNotFoundError as error:
         raise
     bpy = None
 if bpy is not None:
+    from mathutils import Vector
     import render_evidence as render
     import inspect_attachments as attachments
+    import motion_framing as motion
 
 
 @unittest.skipIf(bpy is None, "requires Blender Python")
@@ -79,6 +81,82 @@ class ReviewRegressions(unittest.TestCase):
             bpy.context.view_layer.update()
             with self.assertRaisesRegex(ValueError, "topology changed"):
                 attachments.sample(bindings)
+
+    VIEWS = {"perspective": ((1.4, -1.7, 1.2), False), "front": ((0, -1, 0.05), True), "back": ((0, 1, 0.05), True)}
+
+    def cube(self, name, size=1.0, location=(0, 0, 0), keys=()):
+        bpy.ops.mesh.primitive_cube_add(size=size, location=location)
+        obj = bpy.context.object
+        obj.name = name
+        for frame, value in keys:
+            obj.location = value
+            obj.keyframe_insert("location", frame=frame)
+        return obj
+
+    def review(self, frames, view, focus=()):
+        samples = motion.sample_motion(frames, render.renderable_mesh_instances)
+        subjects, source = motion.select_subjects(samples, frames, focus)
+        camera = render.create_camera()
+        scene = bpy.context.scene
+        scene.render.resolution_x = scene.render.resolution_y = 256
+        direction, orthographic = self.VIEWS[view]
+        direction = Vector(direction)
+        target, extent = motion.fit_motion(camera, direction, samples, subjects, orthographic)
+        report = motion.inspect_view(camera, direction, samples, subjects, frames, extent, 256)
+        return {key[0] for key in subjects}, source, target, report
+
+    def test_motion_camera_contains_travel_that_starts_outside_the_saved_pose(self):
+        self.cube("Floor", 20, (0, 0, -10.5))
+        self.cube("Hopper", 1, keys=((1, (0, 0, 0)), (20, (6, 0, 0))))
+        bpy.context.scene.frame_set(1)
+        subjects, source, target, report = self.review([1, 10, 20], "perspective")
+        self.assertEqual((subjects, source), ({"Hopper"}, "moving_meshes"))
+        self.assertAlmostEqual(target.x, 3, places=4)
+        self.assertEqual(report["hidden"], [])
+        self.assertGreater(report["smallest_subject_pixels"], 20)
+
+    def test_static_wall_is_reported_only_for_the_view_it_blocks(self):
+        wall = self.cube("Wall", 1, (0, -3, 0))
+        wall.scale = (12, 0.2, 12)
+        self.cube("Hand", 1, keys=((1, (0, 0, 0)), (10, (1, 0, 0))))
+        _, _, _, front = self.review([1, 10], "front")
+        self.assertEqual([(entry["frame"], entry["object"], entry["hidden_by"]) for entry in front["hidden"]],
+                         [(1, "Hand", "Wall"), (10, "Hand", "Wall")])
+        _, _, _, back = self.review([1, 10], "back")
+        self.assertEqual(back["hidden"], [])
+        message, = motion.warnings_for({"front": front}, ["back"])
+        self.assertIn("hidden by Wall", message)
+        self.assertIn("Render animation views back instead", message)
+        # Glass shows what is behind it.
+        glass = render.diagnostic_material("Glass", (1, 1, 1, 1))
+        shader = glass.node_tree.nodes.get("Principled BSDF")
+        shader.inputs["Transmission Weight"].default_value = 1
+        wall.data.materials.append(glass)
+        _, _, _, front = self.review([1, 10], "front")
+        self.assertEqual(front["hidden"], [])
+        shader.inputs["Transmission Weight"].default_value = 0
+        _, _, _, front = self.review([1, 10], "front")
+        self.assertEqual(len(front["hidden"]), 2)
+        # A helper that never renders cannot hide anything.
+        wall.hide_render = True
+        bpy.context.view_layer.update()
+        _, _, _, front = self.review([1, 10], "front")
+        self.assertEqual(front["hidden"], [])
+
+    def test_deformation_counts_as_motion_and_static_assets_keep_whole_framing(self):
+        self.cube("Body", 1)
+        self.cube("Prop", 1, (3, 0, 0))
+        self.assertEqual(self.review([1, 10], "front")[:2], ({"Body", "Prop"}, "whole_asset"))
+        body = bpy.data.objects["Body"]
+        body.shape_key_add(name="Basis")
+        key = body.shape_key_add(name="Squash")
+        for point in key.data:
+            point.co.z *= 0.5
+        for frame, value in ((1, 0), (10, 1)):
+            key.value = value
+            key.keyframe_insert("value", frame=frame)
+        self.assertEqual(self.review([1, 10], "front")[:2], ({"Body"}, "moving_meshes"))
+        self.assertEqual(self.review([1, 10], "front", {"Prop"})[:2], ({"Prop"}, "focus_objects"))
 
 
 if __name__ == "__main__":

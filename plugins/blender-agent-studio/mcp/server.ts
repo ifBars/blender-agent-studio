@@ -333,7 +333,12 @@ server.registerTool(
         .describe("Exact mesh names to frame closely. Surrounding geometry remains visible; detail views do not establish full-asset quality."),
       presentation: z.enum(["auto", "neutral", "dark", "light"]).default("auto")
         .describe("Adaptive contrast by default; pin a studio preset for repeatable comparisons."),
-      animationFrames: z.array(z.number().int().min(0)).max(12).default([]),
+      animationFrames: z.array(z.number().int().min(0)).max(12).default([])
+        .describe("Poses to sample. Motion cameras frame every moving mesh, or focusObjects, across all samples."),
+      animationViews: z.array(z.enum(["perspective", "front", "back", "left", "right", "top"]))
+        .min(1).max(6).refine(values => new Set(values).size === values.length, "Animation views must be unique")
+        .default(["perspective"])
+        .describe("Fixed views for every animation frame. If the result warns that static geometry hides a moving mesh, render one of the clear views it names."),
       blenderPath: z.string().optional(),
       timeoutMs: z.number().int().min(1_000).max(1_800_000).default(600_000),
     }),
@@ -346,6 +351,7 @@ server.registerTool(
     focusObjects,
     presentation,
     animationFrames,
+    animationViews,
     blenderPath,
     timeoutMs,
   }) => {
@@ -367,7 +373,7 @@ server.registerTool(
         presentation,
       ];
       if (animationFrames.length) {
-        args.push("--frames", animationFrames.join(","));
+        args.push("--frames", animationFrames.join(","), "--animation-views", animationViews.join(","));
       }
       const process = await runBlender({
         blenderPath,
@@ -377,11 +383,13 @@ server.registerTool(
       });
       const manifest = process.exitCode === 0 && !process.timedOut && existsSync(join(resolvedOutput, "evidence.json"))
         ? await readJsonFile(join(resolvedOutput, "evidence.json")) as Record<string, any> : null;
-      const response = result({process, outputDir: resolvedOutput, manifest});
+      const response = result({process, outputDir: resolvedOutput, manifest, warnings: manifest?.motion_visibility?.warnings ?? []});
       if (!manifest) return {...response, isError: true};
       const gallery = await evidenceGallery(resolvedOutput, manifest);
       const content: Array<any> = [...response.content];
-      if (gallery.images[0]) content.push({type: "image", mimeType: "image/png", data: gallery.images[0].src.split(",")[1]});
+      // Motion was requested to be seen; do not leave it behind a manifest path.
+      const shown = gallery.images.filter((image, index) => index === 0 || image.label.startsWith("Motion"));
+      for (const image of shown) content.push({type: "image", mimeType: "image/png", data: image.src.split(",")[1]});
       return withPreview({...response,content},gallery,resolvedOutput);
     } catch (error) {
       return errorResult(error);

@@ -100,6 +100,8 @@ test('fresh and reopened galleries share labels, details and optional-field defa
     fresh:sceneGallery,title:'Scene render',labels:[],detail:['Size','320 × 240']},
    {file:'evidence.json',manifest:{views:[image,image],contact_sheet:image,requested_views:['front'],evidence_scope:'detail',requested_presentation:'neutral'},
     fresh:evidenceGallery,title:'Model views',labels:['All views','front','View 2'],detail:['Scope','detail']},
+   {file:'evidence.json',manifest:{views:[image],contact_sheet:image,animation_views:{perspective:{contact_sheet:image},left:{contact_sheet:image},back:{contact_sheet:null}}},
+    fresh:evidenceGallery,title:'Model views',labels:['All views','Motion perspective','Motion left','View 1'],detail:['Lighting','Studio']},
    {file:'evidence.json',manifest:{views:[image]},
     fresh:evidenceGallery,title:'Model views',labels:['View 1'],detail:['Lighting','Studio']},
    ...[false,true].map(mask=>({file:'comparison.json',manifest:{scope:'projected_geometry_reference_comparison',mask},

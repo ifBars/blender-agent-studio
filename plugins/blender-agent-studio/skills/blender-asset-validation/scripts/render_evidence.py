@@ -17,6 +17,7 @@ from mathutils import Vector
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from evidence_settings import EVIDENCE_SETTINGS_VERSION, resolve_presentation, studio_settings
 from inspect_asset import load_asset, script_args
+from motion_framing import fit_motion, inspect_view, sample_motion, select_subjects, warnings_for
 
 
 def parse_args() -> argparse.Namespace:
@@ -427,20 +428,42 @@ def main() -> None:
     create_contact_sheet(paths, contact_sheet, resolution)
 
     animation_paths_by_view = {name: [] for name in animation_views}
-    for frame in frames:
-        bpy.context.scene.frame_set(frame)
-        for view in animation_views:
-            _, direction, orthographic = view_by_name[view]
-            animation_paths_by_view[view].append(render_view(
-                camera,
-                f"frame_{frame:04d}" if view == "perspective" else f"{view}_frame_{frame:04d}",
-                direction,
-                target,
-                extent,
-                output_dir,
-                resolution,
-                orthographic,
-            ))
+    motion = None
+    if frames:
+        # Still views keep the saved pose's framing. Motion views must instead
+        # contain the moving parts at every sample, or travel leaves the picture.
+        bpy.context.scene.render.resolution_x = bpy.context.scene.render.resolution_y = resolution
+        samples = sample_motion(frames, renderable_mesh_instances)
+        subjects, subject_source = select_subjects(samples, frames, focus_names)
+        framing, reports = {}, {}
+        for name in sorted(legacy_views, key=list(view_by_name).index):
+            _, direction, orthographic = view_by_name[name]
+            framing[name] = fit_motion(camera, direction, samples, subjects, orthographic)
+            reports[name] = inspect_view(camera, direction, samples, subjects, frames,
+                                         framing[name][1], resolution)
+        clear_views = [name for name, report in reports.items() if not report["hidden"]]
+        rendered = {name: reports[name] for name in animation_views}
+        motion = {
+            "subjects": sorted({name for name, _ in subjects}),
+            "subject_source": subject_source,
+            "views": rendered,
+            "clear_views": clear_views,
+            "warnings": warnings_for(rendered, clear_views),
+            "limitation": "Sampled surface points at sampled frames; visibility does not establish motion quality or timing.",
+        }
+        for frame in frames:
+            bpy.context.scene.frame_set(frame)
+            for view in animation_views:
+                _, direction, orthographic = view_by_name[view]
+                animation_paths_by_view[view].append(render_view(
+                    camera,
+                    f"frame_{frame:04d}" if view == "perspective" else f"{view}_frame_{frame:04d}",
+                    direction,
+                    *framing[view],
+                    output_dir,
+                    resolution,
+                    orthographic,
+                ))
 
     animation_sheets = {}
     for view, view_paths in animation_paths_by_view.items():
@@ -492,10 +515,13 @@ def main() -> None:
                    "contact_sheet": animation_sheets.get(view)}
             for view, view_paths in animation_paths_by_view.items()
         },
+        "motion_visibility": motion,
     }
     manifest_path = output_dir / "evidence.json"
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     print(f"BLENDER_AGENT_STUDIO_EVIDENCE={manifest_path}")
+    for warning in motion["warnings"] if motion else []:
+        print(f"BLENDER_AGENT_STUDIO_WARNING={warning}")
 
 
 if __name__ == "__main__":

@@ -63,6 +63,12 @@ floor and add underside fill lighting; an authored floor can still occlude the
 asset. Focused evidence is marked `detail_preview` and does not replace a
 whole-asset review. The six default views remain unchanged.
 
+For animation, `animationFrames` samples up to 12 poses and `animationViews`
+picks the fixed views. Motion cameras contain every moving mesh across all
+samples, and the motion sheets are returned with the stills. The result warns
+when static geometry, such as a wall, hides a moving mesh, and names the views
+that show it. This checks what the pictures show, not whether the motion is good.
+
 ## Render
 
 | Tool | What it does |

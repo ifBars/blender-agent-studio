@@ -77,6 +77,7 @@ export function sceneGallery(outputDir:string,manifest:Record<string,any>,prefli
 
 export function evidenceGallery(outputDir:string,manifest:Record<string,any>) {
  return makeGallery('Model views',outputDir,[...(manifest.contact_sheet?[{path:manifest.contact_sheet,label:'All views'}]:[]),
+  ...Object.entries<any>(manifest.animation_views??{}).filter(([,view])=>view.contact_sheet).map(([name,view])=>({path:view.contact_sheet,label:`Motion ${name}`})),
   ...(manifest.views??[]).map((path:string,index:number)=>({path,label:manifest.requested_views?.[index]??`View ${index+1}`}))],
   [['Scope',manifest.evidence_scope??'Evidence'],['Lighting',manifest.requested_presentation??'Studio']]);
 }

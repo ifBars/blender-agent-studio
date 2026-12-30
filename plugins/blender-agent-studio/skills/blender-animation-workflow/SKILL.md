@@ -61,7 +61,10 @@ compatibility or retargeting workflow.
 ## Validate
 
 1. Run `$blender-agent-studio:blender-asset-validation` on the source and, when required by the task, the requested export.
-2. Render all semantic critical frames from at least two useful cameras.
+2. Render all semantic critical frames from at least two useful cameras, for
+   example with `blender_render_evidence` and its `animationFrames` and
+   `animationViews`. Open the motion sheet, and replace any view whose
+   `motion_visibility` warning says it hides a moving part.
 3. Render the complete action to video when timing or causality matters.
 4. Open the contact sheet and video.
 5. Check:

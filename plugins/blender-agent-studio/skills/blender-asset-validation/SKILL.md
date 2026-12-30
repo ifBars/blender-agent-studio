@@ -167,6 +167,16 @@ its surroundings, set `focusObjects` to exact object names (CLI
 `detail_preview` and supplements the full-asset views. Occluding geometry stays
 visible; a close crop or overlapping bounds alone does not prove contact.
 
+For animation, pass up to 12 `animationFrames` (CLI `--frames 1,12,24`) and one
+or more `animationViews` (CLI `--animation-views perspective,left`). Each motion
+camera is fixed and contains every mesh that moves, deforms or appears across
+those samples; `focusObjects` narrows it to named meshes. Still views keep the
+saved pose's framing. Read `motion_visibility` in `evidence.json`: `warnings`
+names moving meshes that static geometry hides, the blocker, and the
+`clear_views` to render instead. A warned view is not evidence for the hidden
+part. For long travel, sample shorter ranges when the subject is reported too
+small. A clear view shows sampled poses, not timing or motion between samples.
+
 The default `presentation: "auto"` selects a studio background using a
 constant-material luminance hint: dark for bright assets, light for very dark
 assets, neutral slate otherwise. The CLI equivalent is `--presentation auto`.
@@ -187,7 +197,8 @@ For benchmarks and before/after repairs, pin the same explicit preset and
 renderer version across compared assets; do not adapt each condition separately.
 `evidence.json` records the requested/resolved preset, power, framing, color
 management, engine, and settings version. Version 2 changes lighting and framing;
-older evidence must be rerendered before a controlled visual comparison.
+version 5 changes motion framing only. Older evidence must be rerendered before
+a controlled visual comparison.
 
 Prefer `blender_render_evidence`. Otherwise run `scripts/render_evidence.py` with an output directory. Require:
 
