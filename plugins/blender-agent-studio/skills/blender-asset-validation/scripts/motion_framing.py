@@ -14,6 +14,7 @@ from evidence_settings import studio_settings
 MIN_VISIBLE = 0.5  # A subject with less than half its points visible is reported.
 MIN_SUBJECT_PIXELS = 48
 FRAME_MARGIN = 0.04
+STUDIO_FLOOR = "BAS_EvidenceFloor"  # Generated staging can hide a subject but is never one.
 
 
 def _vertices(obj, limit):
@@ -39,8 +40,14 @@ def sample_motion(frames, mesh_instances, limit=64):
 
 def select_subjects(samples, frames, focus_names=()):
     """Focus meshes when given, otherwise every mesh that moves, deforms or appears."""
+    samples = {key: track for key, track in samples.items() if key[0] != STUDIO_FLOOR}
     if focus_names:
-        return [key for key in samples if key[0] in focus_names], "focus_objects"
+        samples = {key: track for key, track in samples.items() if key[0] in focus_names}
+    if not samples:
+        raise ValueError(f"No {'focus' if focus_names else 'renderable'} mesh is visible at the sampled frames"
+                         + (f": {', '.join(sorted(focus_names))}" if focus_names else ""))
+    if focus_names:
+        return list(samples), "focus_objects"
     corners = [corner for track in samples.values() for _, box in track.values() for corner in box]
     extent = max(max(p[axis] for p in corners) - min(p[axis] for p in corners) for axis in range(3))
     tolerance = max(extent, 1e-6) * 1e-4
@@ -93,23 +100,24 @@ def fit_motion(camera, direction, samples, subjects, orthographic):
 
 
 def _see_through(obj, graph, face):
-    """Recognize plain glass or alpha materials; complex shaders count as solid."""
+    """Recognize a plain glass or alpha surface; any other shader graph counts as solid."""
     evaluated = obj.evaluated_get(graph)
     index = evaluated.data.polygons[face].material_index
     material = evaluated.material_slots[index].material if index < len(evaluated.material_slots) else None
     if material is None or not material.node_tree:
         return False
-    for node in material.node_tree.nodes:
-        if node.type in {"BSDF_GLASS", "BSDF_TRANSPARENT"}:
-            return True
-        if node.type == "BSDF_PRINCIPLED":
-            alpha, transmission = node.inputs["Alpha"], node.inputs["Transmission Weight"]
-            if (not alpha.is_linked and alpha.default_value < 0.5) or transmission.default_value > 0.5:
-                return True
-    return False
+    output = material.node_tree.get_output_node("ALL")
+    if output is None or not output.inputs["Surface"].is_linked:
+        return False
+    node = output.inputs["Surface"].links[0].from_node
+    if node.type == "BSDF_PRINCIPLED":
+        alpha, transmission = node.inputs["Alpha"], node.inputs["Transmission Weight"]
+        return ((not alpha.is_linked and alpha.default_value < 0.5)
+                or (not transmission.is_linked and transmission.default_value > 0.5))
+    return node.type in {"BSDF_GLASS", "BSDF_TRANSPARENT"}
 
 
-def _blocker(scene, graph, camera, direction, point, subject_names, epsilon):
+def _blocker(scene, graph, camera, direction, point, solid_names, epsilon):
     """Name the first solid static mesh between a surface point and the camera, if any."""
     ray = direction.normalized() if camera.data.type == "ORTHO" else (camera.location - point).normalized()
     distance = (camera.location - point).dot(ray)
@@ -121,8 +129,7 @@ def _blocker(scene, graph, camera, direction, point, subject_names, epsilon):
         hit, location, _, face, obj, _ = scene.ray_cast(graph, origin, ray, distance=remaining)
         if not hit:
             return None
-        # Subjects hide parts of themselves in any view; hidden helpers never render.
-        if obj.name not in subject_names and not obj.hide_render and not _see_through(obj, graph, face):
+        if obj.name in solid_names and not _see_through(obj, graph, face):
             return obj.name
         origin = location + ray * epsilon
     return None
@@ -137,6 +144,9 @@ def inspect_view(camera, direction, samples, subjects, frames, extent, resolutio
     for frame in frames:
         scene.frame_set(frame)
         graph = bpy.context.evaluated_depsgraph_get()
+        # Rays also hit helpers that never render, so only sampled meshes can block.
+        # Subjects hide parts of themselves in any view and don't count either.
+        solid = {key[0] for key, track in samples.items() if frame in track} - names
         projected = []
         for key in subjects:
             if frame not in samples[key]:
@@ -149,7 +159,7 @@ def inspect_view(camera, direction, samples, subjects, frames, extent, resolutio
                 if not _inside(scene, camera, point):
                     blockers["outside the frame"] = blockers.get("outside the frame", 0) + 1
                     continue
-                blocker = _blocker(scene, graph, camera, direction, point, names, extent * 1e-4)
+                blocker = _blocker(scene, graph, camera, direction, point, solid, extent * 1e-4)
                 if blocker is None:
                     visible += 1
                 else:
@@ -173,8 +183,9 @@ def warnings_for(rendered, clear_views):
             frames = sorted({entry["frame"] for entry in report["hidden"]})
             causes = sorted({entry["hidden_by"] for entry in report["hidden"]})
             shown = ", ".join(objects[:6]) + (f" and {len(objects) - 6} more" if len(objects) > 6 else "")
-            alternatives = [view for view in clear_views if view not in rendered]
-            advice = (f"Render animation views {', '.join(alternatives)} instead." if alternatives
+            shown_in = [view for view in clear_views if view in rendered]
+            advice = (f"Use the {', '.join(shown_in)} motion sheet instead." if shown_in
+                      else f"Render animation views {', '.join(clear_views)} instead." if clear_views
                       else "No fixed view shows every moving mesh; add focus objects, hide the blocker in a copy or use an authored camera.")
             messages.append(f"The {name} motion view hides {shown} at frames "
                             f"{', '.join(map(str, frames))} (hidden by {', '.join(causes)}). {advice}")

@@ -137,7 +137,28 @@ class ReviewRegressions(unittest.TestCase):
         shader.inputs["Transmission Weight"].default_value = 0
         _, _, _, front = self.review([1, 10], "front")
         self.assertEqual(len(front["hidden"]), 2)
-        # A helper that never renders cannot hide anything.
+        # An unused glass node or a driven transmission input leaves the wall solid.
+        spare = glass.node_tree.nodes.new("ShaderNodeBsdfGlass")
+        _, _, _, front = self.review([1, 10], "front")
+        self.assertEqual(len(front["hidden"]), 2)
+        glass.node_tree.nodes.remove(spare)
+        shader.inputs["Transmission Weight"].default_value = 1
+        value = glass.node_tree.nodes.new("ShaderNodeValue")
+        glass.node_tree.links.new(value.outputs[0], shader.inputs["Transmission Weight"])
+        _, _, _, front = self.review([1, 10], "front")
+        self.assertEqual(len(front["hidden"]), 2)
+        self.assertIn("Use the back motion sheet", motion.warnings_for({"front": front, "back": back}, ["back"])[0])
+        # Helpers that never render cannot hide anything, alone or by collection.
+        helpers = bpy.data.collections.new("Helpers")
+        bpy.context.scene.collection.children.link(helpers)
+        for collection in list(wall.users_collection):
+            collection.objects.unlink(wall)
+        helpers.objects.link(wall)
+        helpers.hide_render = True
+        bpy.context.view_layer.update()
+        _, _, _, front = self.review([1, 10], "front")
+        self.assertEqual(front["hidden"], [])
+        helpers.hide_render = False
         wall.hide_render = True
         bpy.context.view_layer.update()
         _, _, _, front = self.review([1, 10], "front")
@@ -157,6 +178,28 @@ class ReviewRegressions(unittest.TestCase):
             key.keyframe_insert("value", frame=frame)
         self.assertEqual(self.review([1, 10], "front")[:2], ({"Body"}, "moving_meshes"))
         self.assertEqual(self.review([1, 10], "front", {"Prop"})[:2], ({"Prop"}, "focus_objects"))
+
+    def test_generated_studio_floor_is_never_a_subject(self):
+        cube = self.cube("Asset", 1)
+        low, high = render.scene_bounds()
+        render.configure_scene((low + high) / 2, 1, low.z, False)
+        subjects, source, target, report = self.review([1, 20], "front")
+        self.assertEqual((subjects, source), ({"Asset"}, "whole_asset"))
+        self.assertGreater(report["smallest_subject_pixels"], 100)
+        # The floor's size must not raise the threshold for small movements.
+        for frame, x in ((1, 0), (20, 0.01)):
+            cube.location.x = x
+            cube.keyframe_insert("location", frame=frame)
+        self.assertEqual(self.review([1, 20], "front")[:2], ({"Asset"}, "moving_meshes"))
+
+    def test_focus_mesh_hidden_at_every_sample_is_named(self):
+        self.cube("Body", 1)
+        prop = self.cube("Prop", 1, (3, 0, 0))
+        for frame, hidden in ((1, False), (10, True), (20, True)):
+            prop.hide_render = hidden
+            prop.keyframe_insert("hide_render", frame=frame)
+        with self.assertRaisesRegex(ValueError, "visible at the sampled frames: Prop"):
+            self.review([10, 20], "front", {"Prop"})
 
 
 if __name__ == "__main__":
